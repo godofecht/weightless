@@ -230,8 +230,9 @@ function release_observer_additions(head: ptr<FactNode>, original: ptr<FactNode>
     }
 }
 
-function observe_with_allocation(text: string, memory: Memory, allowAllocation: bool) -> Memory {
+function observe_with_budget(text: string, memory: Memory, allocationBudget: i32) -> Memory {
     let mut next: Memory = memory
+    let mut remaining: i32 = allocationBudget
     let lower: string = lower_ascii(text)
     let mut start: i32 = index_of(lower, "my name is ")
     let mut explicitName: bool = false
@@ -267,10 +268,13 @@ function observe_with_allocation(text: string, memory: Memory, allowAllocation: 
         if not same(name, "") {
             let initial: u8 = (name as ptr<u8>)[0]
             if explicitName or (initial >= 65 and initial <= 90) {
-                let recordedFacts: FactInsertResult = facts_try_note_with_allocation(next.facts, "self", "name", name, text, next.turns + 1, allowAllocation)
+                let recordedFacts: FactInsertResult = facts_try_note_with_allocation(next.facts, "self", "name", name, text, next.turns + 1, remaining != 0)
                 if not recordedFacts.inserted {
                     release_observer_additions(next.facts, memory.facts)
                     return memory
+                }
+                if remaining > 0 {
+                    remaining = remaining - 1
                 }
                 next = commit_name_fact(next, name, recordedFacts.head)
             }
@@ -323,10 +327,13 @@ function observe_with_allocation(text: string, memory: Memory, allowAllocation: 
         if personStart >= 0 {
             let otherName: string = extract_fact_value(text, personStart + (strlen(prefix) as i32), 2)
             if not same(otherName, "") {
-                let insertion: FactInsertResult = facts_try_note_with_allocation(next.facts, owner, "name", otherName, text, next.turns + 1, allowAllocation)
+                let insertion: FactInsertResult = facts_try_note_with_allocation(next.facts, owner, "name", otherName, text, next.turns + 1, remaining != 0)
                 if not insertion.inserted {
                     release_observer_additions(next.facts, memory.facts)
                     return memory
+                }
+                if remaining > 0 {
+                    remaining = remaining - 1
                 }
                 next.facts = insertion.head
             }
@@ -349,10 +356,13 @@ function observe_with_allocation(text: string, memory: Memory, allowAllocation: 
                 job = extract_fact_value(text, jobAt, 3)
             }
             if not same(job, "") {
-                let insertion: FactInsertResult = facts_try_note_with_allocation(next.facts, "self", "job", job, text, next.turns + 1, allowAllocation)
+                let insertion: FactInsertResult = facts_try_note_with_allocation(next.facts, "self", "job", job, text, next.turns + 1, remaining != 0)
                 if not insertion.inserted {
                     release_observer_additions(next.facts, memory.facts)
                     return memory
+                }
+                if remaining > 0 {
+                    remaining = remaining - 1
                 }
                 next.facts = insertion.head
             }
@@ -362,10 +372,13 @@ function observe_with_allocation(text: string, memory: Memory, allowAllocation: 
             if cityStart >= 0 {
                 let city: string = extract_fact_value(text, cityStart + 10, 3)
                 if not same(city, "") {
-                    let insertion: FactInsertResult = facts_try_note_with_allocation(next.facts, "self", "city", city, text, next.turns + 1, allowAllocation)
+                    let insertion: FactInsertResult = facts_try_note_with_allocation(next.facts, "self", "city", city, text, next.turns + 1, remaining != 0)
                 if not insertion.inserted {
                     release_observer_additions(next.facts, memory.facts)
                     return memory
+                }
+                if remaining > 0 {
+                    remaining = remaining - 1
                 }
                 next.facts = insertion.head
                 }
@@ -373,6 +386,13 @@ function observe_with_allocation(text: string, memory: Memory, allowAllocation: 
         }
     }
     return next
+}
+
+function observe_with_allocation(text: string, memory: Memory, allowAllocation: bool) -> Memory {
+    if allowAllocation {
+        return observe_with_budget(text, memory, -1)
+    }
+    return observe_with_budget(text, memory, 0)
 }
 
 function observe(text: string, memory: Memory) -> Memory {
@@ -1742,6 +1762,20 @@ function run_self_tests() -> i32 {
         return 196
     }
     release_observer_additions(observerAccepted.facts, observerAllocationSeed.facts)
+    let multiObservation: string = "my name is Bob, my job is engineer"
+    let partialDenied: Memory = observe_with_budget(multiObservation, observerAllocationSeed, 1)
+    if partialDenied.facts != observerAllocationSeed.facts or not same(partialDenied.name, "Alice") or
+       facts_count(partialDenied.facts) != 1 or not same(facts_latest(partialDenied.facts, "self", "name"), "Alice") {
+        println("FAIL: second observer insertion denial must roll back the first insertion")
+        return 195
+    }
+    let multiAccepted: Memory = observe_with_budget(multiObservation, observerAllocationSeed, 2)
+    if not same(multiAccepted.name, "Bob") or facts_count(multiAccepted.facts) != 3 or
+       not same(facts_latest(multiAccepted.facts, "self", "job"), "engineer") {
+        println("FAIL: two observer insertions must succeed with sufficient budget")
+        return 196
+    }
+    release_observer_additions(multiAccepted.facts, observerAllocationSeed.facts)
     facts_release(observerAllocationSeed.facts)
 
     let mut equalFactSource: Memory = fresh_memory()
